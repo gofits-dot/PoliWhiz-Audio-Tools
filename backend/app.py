@@ -1,10 +1,13 @@
 
 import os
+import hmac
+import hashlib
 import subprocess
 import uuid
 import json
 import time
 import urllib.request
+from urllib.parse import urlencode
 from datetime import datetime
 from pathlib import Path
 
@@ -317,8 +320,60 @@ def yandex_verification():
 
 @app.route("/get-apk")
 def get_apk():
-    app.logger.info("APK download requested")
+    user_id = request.args.get("user_id", "")
+    expires_raw = request.args.get("expires", "")
+    signature = request.args.get("signature", "")
+    secret = os.environ.get("DOWNLOAD_SECRET")
 
+    if not secret or not user_id.isdigit() or not expires_raw.isdigit() or not signature:
+        return ("Ссылка недействительна или устарела. Получи новую ссылку через Telegram-бота.", 403)
+
+    expires = int(expires_raw)
+    now = int(time.time())
+    if expires < now or expires > now + 600:
+        return ("Ссылка недействительна или устарела. Получи новую ссылку через Telegram-бота.", 403)
+
+    payload = f"{user_id}:{expires}"
+    expected_signature = hmac.new(
+        secret.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(signature, expected_signature):
+        return ("Ссылка недействительна или устарела. Получи новую ссылку через Telegram-бота.", 403)
+
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        app.logger.error("TELEGRAM_BOT_TOKEN is not configured")
+        return ("Сервис проверки подписки временно недоступен.", 503)
+
+    membership_url = (
+        f"https://api.telegram.org/bot{token}/getChatMember?"
+        + urlencode({"chat_id": "@poliwhis", "user_id": user_id})
+    )
+
+    try:
+        with urllib.request.urlopen(membership_url, timeout=10) as response:
+            membership = json.loads(response.read().decode("utf-8"))
+
+        if not membership.get("ok"):
+            raise RuntimeError("Telegram membership check failed")
+
+        member = membership.get("result", {})
+        status = member.get("status")
+        subscribed = status in {"creator", "administrator", "member"}
+        if status == "restricted":
+            subscribed = bool(member.get("is_member", False))
+
+        if not subscribed:
+            return ("Для скачивания необходимо подписаться на канал @poliwhis и запросить новую ссылку в боте.", 403)
+
+    except Exception:
+        app.logger.exception("Could not verify Telegram channel membership")
+        return ("Не удалось проверить подписку. Попробуй получить новую ссылку позже.", 503)
+
+    app.logger.info("Authorized APK download for Telegram user_id=%s", user_id)
     send_telegram_notification()
     send_email_notification()
 
