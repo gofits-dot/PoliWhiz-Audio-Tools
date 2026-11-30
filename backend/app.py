@@ -320,6 +320,23 @@ def yandex_verification():
 
 @app.route("/get-apk")
 def get_apk():
+    """Public Trial download. No Telegram account or channel membership required."""
+    app.logger.info("Public PoliWhiz Trial APK download requested")
+    send_telegram_notification()
+    send_email_notification()
+
+    return send_from_directory(
+        APK_DIR,
+        APK_FILENAME,
+        as_attachment=True,
+        download_name="PoliWhiz-Trial.apk",
+        mimetype="application/vnd.android.package-archive",
+    )
+
+
+@app.route("/get-apk-telegram")
+def get_apk_telegram():
+    """Optional legacy download flow: signed link plus Telegram channel check."""
     user_id = request.args.get("user_id", "")
     expires_raw = request.args.get("expires", "")
     signature = request.args.get("signature", "")
@@ -373,7 +390,7 @@ def get_apk():
         app.logger.exception("Could not verify Telegram channel membership")
         return ("Не удалось проверить подписку. Попробуй получить новую ссылку позже.", 503)
 
-    app.logger.info("Authorized APK download for Telegram user_id=%s", user_id)
+    app.logger.info("Telegram-authorized APK download for user_id=%s", user_id)
     send_telegram_notification()
     send_email_notification()
 
